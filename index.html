@@ -282,6 +282,24 @@ body.simfull .sitefoot{display:none}
  body.onsim #t-sim .dock{font-size:15px}
 }
 @media(min-width:1500px){body.onsim #t-sim .tbl{max-width:max(900px,min(1320px,calc((100vh - 450px)*2)))}body.onsim main{max-width:1440px}}
+
+/* 回測計算機 */
+.btrow{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:end}
+.btrow label{margin-top:8px}.btrow .b{margin-top:2px}
+#t-bt h3{margin:16px 0 6px;font-size:15px}
+.btcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.btcards .cards{min-height:48px}
+.btx{margin-left:4px;border:0;background:#0003;color:inherit;border-radius:50%;width:18px;height:18px;line-height:16px;font-size:11px;padding:0;cursor:pointer}
+.btgrid{display:grid;grid-template-columns:repeat(13,1fr);gap:3px;margin:8px 0;max-width:640px}
+.btc{aspect-ratio:3/4;padding:0;border-radius:5px;border:1px solid #bbb;background:#f4f4f0;color:#111;font-weight:700;font-size:clamp(10px,2.8vw,15px);line-height:1.05;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer}
+.btc.r{color:#c0272d}.btc small{font-size:.85em}.btc.used{background:#243140;color:#5c6b7a;border-color:#243140;cursor:default}
+.btbar{display:flex;align-items:center;gap:8px;margin:5px 0;font-size:14px}.btbar span{width:92px;flex:none}.btbar i{display:block;height:12px;border-radius:6px;min-width:2px}.btbar b{margin-left:auto;width:44px;text-align:right}
+.btbar{position:relative}.btl{margin:6px 0 0;padding-left:20px;line-height:1.75}
+@media(max-width:640px){.btbar span{width:78px}}
+
+.btdiag{margin:8px 0}.btmode{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:center;margin-bottom:4px}
+.btseat{cursor:pointer}.btseat:focus-visible .box{outline:2px solid #4aa3ff}.btseat:hover .box{filter:brightness(1.25)}
+.pdiag .seat.fold.btseat{opacity:.75}
 </style>
 </head>
 <body>
@@ -304,6 +322,7 @@ body.simfull .sitefoot{display:none}
   <section id="t-eq"></section>
   <section id="t-pot"></section>
   <section id="t-calc"></section>
+  <section id="t-bt"></section>
   <section id="t-icm"></section>
   <section id="t-scn"></section>
   <section id="t-kuhn"></section>
@@ -416,14 +435,89 @@ let S={pre:{n:0,c:0},eq:{n:0,abs:0},pot:{n:0,c:0},face:{n:0,c:0}};
 try{const j=JSON.parse(localStorage.getItem('gtoTrainer')||'null');if(j)S=Object.assign(S,j)}catch(e){}
 function save(){try{localStorage.setItem('gtoTrainer',JSON.stringify(S))}catch(e){}}
 
+
+/* ============ 匯出 Excel（.xlsx）：不依賴外部程式庫，離線可用 ============ */
+// 產生標準的 Office Open XML 活頁簿（以不壓縮的 ZIP 封裝），Excel／Google 試算表／Numbers 都能開啟。
+const XL={
+  _t:null,
+  crc(buf){
+    if(!XL._t){XL._t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;XL._t[n]=c>>>0}}
+    let c=0xFFFFFFFF;for(let i=0;i<buf.length;i++)c=XL._t[(c^buf[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0;
+  },
+  esc:s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),
+  clean:s=>String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g,''),
+  col(i){let s='';i++;while(i>0){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=((i-1)/26)|0}return s},
+  STYLE:{h:1,n1:2,pct:3},
+  sheetXml(sh){
+    const rows=sh.rows,ncol=Math.max(1,...rows.map(r=>r.length));
+    const cols=(sh.widths||[]).map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('');
+    const body=rows.map((r,ri)=>{
+      const cells=r.map((c,ci)=>{
+        if(c===null||c===undefined||c==='')return '';
+        let v=c,s=0;
+        if(typeof c==='object'&&!Array.isArray(c)){v=c.v;s=XL.STYLE[c.s]||0;if(v===null||v===undefined||v==='')return ''}
+        if(ri===0&&sh.header!==false)s=XL.STYLE.h;
+        const ref=XL.col(ci)+(ri+1),sa=s?` s="${s}"`:'';
+        if(typeof v==='number'&&isFinite(v))return `<c r="${ref}"${sa}><v>${v}</v></c>`;
+        if(typeof v==='boolean')v=v?'是':'否';
+        return `<c r="${ref}"${sa} t="inlineStr"><is><t xml:space="preserve">${XL.esc(XL.clean(v))}</t></is></c>`;
+      }).join('');
+      return `<row r="${ri+1}">${cells}</row>`;
+    }).join('');
+    const freeze=sh.header!==false&&rows.length>1?'<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>':'<sheetViews><sheetView workbookViewId="0"/></sheetViews>';
+    const filter=sh.filter&&rows.length>1?`<autoFilter ref="A1:${XL.col(ncol-1)}${rows.length}"/>`:'';
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${freeze}<sheetFormatPr defaultRowHeight="15"/>${cols?'<cols>'+cols+'</cols>':''}<sheetData>${body}</sheetData>${filter}</worksheet>`;
+  },
+  STYLES:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="0.0"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFD9E2F3"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top/><bottom style="thin"><color auto="1"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="9" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
+  /** sheets: [{name, rows:[[cell,...],...], widths?:[...], filter?:true}] → Uint8Array（.xlsx） */
+  build(sheets){
+    const te=new TextEncoder(),files=[],n=sheets.length;
+    const names=sheets.map((s,i)=>XL.clean(s.name||('Sheet'+(i+1))).replace(/[\[\]:*?\/\\]/g,'_').slice(0,31)||('Sheet'+(i+1)));
+    files.push(['[Content_Types].xml',`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheets.map((s,i)=>`<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`]);
+    files.push(['_rels/.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>']);
+    files.push(['xl/workbook.xml',`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${names.map((nm,i)=>`<sheet name="${XL.esc(nm)}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join('')}</sheets></workbook>`]);
+    files.push(['xl/_rels/workbook.xml.rels',`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((s,i)=>`<Relationship Id="rId${i+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join('')}<Relationship Id="rId${n+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`]);
+    files.push(['xl/styles.xml',XL.STYLES]);
+    sheets.forEach((s,i)=>files.push([`xl/worksheets/sheet${i+1}.xml`,XL.sheetXml(s)]));
+    return XL.zip(files.map(([name,text])=>({name,data:te.encode(text)})));
+  },
+  /** 不壓縮（STORE）的 ZIP */
+  zip(entries){
+    const te=new TextEncoder(),d=new Date(),dosT=(d.getHours()<<11)|(d.getMinutes()<<5)|((d.getSeconds()/2)|0),dosD=(((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate())&0xFFFF;
+    const parts=[],central=[];let off=0;
+    const u16=v=>[v&255,(v>>8)&255],u32=v=>[v&255,(v>>8)&255,(v>>16)&255,(v>>>24)&255];
+    for(const e of entries){
+      const nm=te.encode(e.name),crc=XL.crc(e.data),sz=e.data.length;
+      const lh=new Uint8Array([...u32(0x04034b50),...u16(20),...u16(0x0800),...u16(0),...u16(dosT),...u16(dosD),...u32(crc),...u32(sz),...u32(sz),...u16(nm.length),...u16(0)]);
+      parts.push(lh,nm,e.data);
+      central.push(new Uint8Array([...u32(0x02014b50),...u16(20),...u16(20),...u16(0x0800),...u16(0),...u16(dosT),...u16(dosD),...u32(crc),...u32(sz),...u32(sz),...u16(nm.length),...u16(0),...u16(0),...u16(0),...u16(0),...u32(0),...u32(off)]),nm);
+      off+=lh.length+nm.length+sz;
+    }
+    const cdSize=central.reduce((a,b)=>a+b.length,0);
+    const end=new Uint8Array([...u32(0x06054b50),...u16(0),...u16(0),...u16(entries.length),...u16(entries.length),...u32(cdSize),...u32(off),...u16(0)]);
+    const all=[...parts,...central,end],out=new Uint8Array(all.reduce((a,b)=>a+b.length,0));let p=0;for(const a of all){out.set(a,p);p+=a.length}
+    return out;
+  }
+};
+const XLSX_MIME='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+function downloadBlob(blob,name){
+  const a=document.createElement('a'),url=URL.createObjectURL(blob);
+  a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>{try{URL.revokeObjectURL(url)}catch(e){}},4000);
+}
 /* ============ 分頁 ============ */
 const GROUPS=[
  {k:'learn',icon:'📚',name:'學習',tabs:[['t-course','新手路徑'],['t-learn','翻前教學'],['t-demo','示範牌局'],['t-guide','速查手冊']]},
- {k:'practice',icon:'🎯',name:'練習',tabs:[['t-pre','翻前範圍'],['t-eq','勝率預測'],['t-pot','底池賠率'],['t-calc','計算機']]},
+ {k:'practice',icon:'🎯',name:'練習',tabs:[['t-pre','翻前範圍'],['t-eq','勝率預測'],['t-pot','底池賠率'],['t-calc','計算機'],['t-bt','回測計算機']]},
  {k:'play',icon:'♠',name:'對戰',tabs:[['t-sim','模擬比賽']]},
  {k:'adv',icon:'⭐',name:'進階',tabs:[['t-adv','進階課程'],['t-scn','情境練習'],['t-icm','ICM 練習'],['t-kuhn','CFR 演示'],['t-paper','論文索引']]},
  {k:'me',icon:'👤',name:'我的',tabs:[['t-hist','手牌歷史'],['t-stat','統計'],['t-install','安裝 App']]}
 ];
+// 商店版（Google Play）：功能範圍與網頁版一致，改用商店內購解鎖；App 內不出現授權碼、LINE、外部付款。建置腳本會把下面的 false 換成 true。
+const STORE_MODE=/*STORE*/false;
+const STORE_SITE=/*SITE_URL*/"https://windsword101.github.io/poker-gto-trainer/";                       // 商店版的法律文件連到官網
+const STORE_HIDE=['t-install'];                        // 「安裝 App」頁在商店版沒有意義
+if(STORE_MODE)GROUPS.forEach(g=>{g.tabs=g.tabs.filter(t=>!STORE_HIDE.includes(t[0]))});
 const GLAST={},nav=$('nav'),subnav=$('subnav');
 GROUPS.forEach(g=>{g.tabs=g.tabs.filter(t=>document.getElementById(t[0]))});
 GROUPS.forEach(g=>{const b=document.createElement('button');b.dataset.g=g.k;b.innerHTML='<span class="ni">'+g.icon+'</span><span>'+g.name+'</span>';b.onclick=()=>show(GLAST[g.k]||g.tabs[0][0]);nav.appendChild(b)});
@@ -437,6 +531,7 @@ function show(id){
   if(id==='t-stat')renderStat();
   if(id==='t-sim'&&!G)newMatch();
   if(id==='t-hist')renderHist();
+  if(id==='t-bt')renderBt();
   if(id==='t-install')renderInstall();
   if(id==='t-icm')renderIcm();
   if(id==='t-scn')renderScn();
@@ -771,48 +866,60 @@ function canRaise(i){
   return p.stack>toCall&&G.players.some((q,k)=>k!==i&&!q.folded&&!q.allin);
 }
 /* ---- 策略建議（機器人與提示共用） ---- */
-function pfAdvice(i){
-  const sa=shortAdvice(i);if(sa)return sa;
-  const p=G.players[i],l=handLabel(p.cards[0],p.cards[1]),pos=posName(i),r=G.pf.raises,pc=x=>Math.round(x*100)+'%';
-  let acts,size=null,mR=null,mC=null,ctx='';
+/** 翻前建議表（純函式；對戰與回測計算機共用）。o:{pos,l:手牌標籤,raises:前面加注次數,openerPos,curBet,nAlive} */
+function pfActs(o){
+  const {pos,l,raises:r,openerPos:op,curBet,nAlive}=o;
+  let acts,size=null,mR=null,mC=null,ctx='',sc=null;
   if(r===0){
     if(pos==='BB'){acts={f:0,c:1,r:0};ctx='無人加注，大盲免費看牌'}
-    else{const rg=rangeFor(pos,G.nAlive),f=rg.get(l)||0;acts={f:1-f,c:0,r:f};size=pos==='SB'?3:2.5;mR=rg;ctx=`${pos} 開池範圍`}
+    else{const rg=rangeFor(pos,nAlive),f=rg.get(l)||0;acts={f:1-f,c:0,r:f};size=pos==='SB'?3:2.5;mR=rg;ctx=`${pos} 開池範圍`}
   }else{
-    let sc;
-    if(r===1){const op=posName(G.pf.opener);sc=FACE[FACEKEY[p6(pos)+'|'+p6(op)]]||(pos==='SB'?GEN.sb:GEN.g1);
-      const ip=PRANK[pos]>PRANK[op];size=round2(G.curBet*(ip?3:4));ctx=`面對 ${op} 開池（${ip?'有位置約 3 倍':'沒位置約 4 倍'}）`}
-    else if(r===2){sc=GEN.g2;size=round2(G.curBet*2.3);ctx='面對 3-bet'}
+    if(r===1){sc=FACE[FACEKEY[p6(pos)+'|'+p6(op)]]||(pos==='SB'?GEN.sb:GEN.g1);
+      const ip=PRANK[pos]>PRANK[op];size=round2(curBet*(ip?3:4));ctx=`面對 ${op} 開池（${ip?'有位置約 3 倍':'沒位置約 4 倍'}）`}
+    else if(r===2){sc=GEN.g2;size=round2(curBet*2.3);ctx='面對 3-bet'}
     else{sc=GEN.g3;size=999;ctx='面對 4-bet 以上'}
     const a=faceAct(sc,l);acts={f:a.f,c:a.c,r:a.r};const w=wmaps(sc);mR=w.mR;mC=w.mC;
   }
+  return {acts,size,ctx,mR,mC,sc};
+}
+function pfAdvice(i){
+  const sa=shortAdvice(i);if(sa)return sa;
+  const p=G.players[i],l=handLabel(p.cards[0],p.cards[1]),pos=posName(i),r=G.pf.raises,pc=x=>Math.round(x*100)+'%';
+  const {acts,size,ctx,mR,mC}=pfActs({pos,l,raises:r,openerPos:r===1?posName(G.pf.opener):null,curBet:G.curBet,nAlive:G.nAlive});
   const text=`${l}（${pos}）${ctx}：加注 ${pc(acts.r)} ／ 跟注${acts.c&&r===0?'（過牌）':''} ${pc(acts.c)} ／ 棄牌 ${pc(acts.f)}`+(size&&acts.r>0?`｜建議加注到 ${size>=999?'全下':size+'bb'}`:'');
   return {acts,size,text,mR,mC};
+}
+/** 翻後建議表（純函式；對戰與回測計算機共用）。o:{eq,pot:含對手已下注的底池,toCall,curBet,street:1~3,nOpp} */
+function postActs(o){
+  const {eq,pot,toCall,curBet,street,nOpp}=o,facing=toCall>0;
+  let acts,size,need=null,frac=null;
+  if(facing){
+    need=toCall/(pot+toCall);const m=eq-need;size=round2(curBet*2.7);
+    if(eq>=0.8)acts={r:.65,c:.35,f:0};
+    else if(m>=0.10)acts={r:.12,c:.88,f:0};
+    else if(m>=0.02)acts={r:0,c:1,f:0};
+    else if(m>=-0.03)acts={r:0,c:.5,f:.5};
+    else if(eq>0.28&&street<3)acts={r:.12,c:0,f:.88};
+    else acts={r:0,c:0,f:1};
+  }else{
+    const bm=nOpp>1?0.4:1;
+    if(eq>=.72){acts={r:.85,c:.15,f:0};frac=.66}
+    else if(eq>=.58){acts={r:.6,c:.4,f:0};frac=.5}
+    else if(eq>=.45){acts={r:.25,c:.75,f:0};frac=.33}
+    else if(eq>=.25){const b=(street<3?.3:.12)*bm;acts={r:b,c:1-b,f:0};frac=.5}
+    else{const b=.12*bm;acts={r:b,c:1-b,f:0};frac=.66}
+    size=Math.max(1,round2(frac*pot));
+  }
+  return {acts,size,need,frac};
 }
 function postAdvice(i){
   const p=G.players[i],board=G.board,opps=[];G.players.forEach((q,k)=>{if(k!==i&&!q.folded)opps.push(k)});
   const pot=potNow(),toCall=Math.min(G.curBet-p.bet,p.stack),facing=toCall>0,pc=x=>Math.round(x*100)+'%';
   let eq=1;for(const k of opps){const r=equity(p.cards,board,G.rng[k],1000);eq=Math.min(eq,r?r.eq:0.5)}
   eq=Math.max(0,eq-0.04*Math.max(0,opps.length-1));
-  let acts,size,extra;
-  if(facing){
-    const need=toCall/(pot+toCall),m=eq-need;size=round2(G.curBet*2.7);
-    if(eq>=0.8)acts={r:.65,c:.35,f:0};
-    else if(m>=0.10)acts={r:.12,c:.88,f:0};
-    else if(m>=0.02)acts={r:0,c:1,f:0};
-    else if(m>=-0.03)acts={r:0,c:.5,f:.5};
-    else if(eq>0.28&&G.street<3)acts={r:.12,c:0,f:.88};
-    else acts={r:0,c:0,f:1};
-    extra=`所需勝率 ${pc(need)}（跟 ${fmt(toCall)} 贏 ${fmt(pot+toCall)}）`;
-  }else{
-    const bm=opps.length>1?0.4:1;let frac;
-    if(eq>=.72){acts={r:.85,c:.15,f:0};frac=.66}
-    else if(eq>=.58){acts={r:.6,c:.4,f:0};frac=.5}
-    else if(eq>=.45){acts={r:.25,c:.75,f:0};frac=.33}
-    else if(eq>=.25){const b=(G.street<3?.3:.12)*bm;acts={r:b,c:1-b,f:0};frac=.5}
-    else{const b=.12*bm;acts={r:b,c:1-b,f:0};frac=.66}
-    size=Math.max(1,round2(frac*pot));extra=`尚無人下注`;
-  }
+  const pa=postActs({eq,pot,toCall,curBet:G.curBet,street:G.street,nOpp:opps.length});
+  const {acts,size}=pa;
+  const extra=facing?`所需勝率 ${pc(pa.need)}（跟 ${fmt(toCall)} 贏 ${fmt(pot+toCall)}）`:`尚無人下注`;
   const text=`勝率 ≈ ${pc(eq)}（對手範圍估計${opps.length>1?'，多人底池已折減':''}）｜${extra}｜加注/下注 ${pc(acts.r)} ／ ${facing?'跟注':'過牌'} ${pc(acts.c)} ／ 棄牌 ${pc(acts.f)}`+(acts.r>0?`｜建議尺碼到 ${size}bb`:'');
   return {acts,size,text,eq};
 }
@@ -993,7 +1100,7 @@ function renderHist(){
   <div>${Object.keys(types).length?Object.entries(types).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<span class="tag">${k} × ${v}</span>`).join(' '):'<span class="mut">目前沒有錯誤紀錄</span>'}</div></div>
   <div class="panel"><div class="topbar"><h2 style="margin:0">手牌列表</h2><div>
     <select id="h-f" style="width:auto" aria-label="篩選手牌"><option value="all">全部</option><option value="star">只看標記</option><option value="err">有錯誤決策</option><option value="lose">輸掉的手牌</option></select>
-    <button class="b s" onclick="exportHist()">匯出紀錄</button><button class="b s" onclick="clearHist()">清除全部紀錄</button></div></div>
+    <button class="b s" onclick="exportHist()">匯出 Excel</button><button class="b s" onclick="clearHist()">清除全部紀錄</button></div></div>
   <table class="t" style="margin-top:8px"><tr><th></th><th>#</th><th>位置</th><th>手牌</th><th>公共牌</th><th>結果</th><th>符合</th></tr>
   ${rows.map(({r,i})=>`<tr style="cursor:pointer" onclick="openReplay(${i})"><td onclick="event.stopPropagation();toggleStar(${i})">${r.star?'★':'☆'}</td><td>${r.n}</td><td>${r.pos}${r.flop?'（翻後練習）':''}</td><td>${cardsHTML(r.hole)}</td><td>${r.board.length?cardsHTML(r.board):'—'}</td>
   <td style="color:${r.net>=0?'#2ea66a':'#d9534f'}">${r.net>=0?'+':''}${fmt(r.net)}</td><td>${r.dec.length?r.dec.filter(d=>d.ok).length+'/'+r.dec.length:'—'}</td></tr>`).join('')}</table></div>
@@ -1016,8 +1123,40 @@ function renderReplay(){
   <div class="mut" style="max-height:220px;overflow:auto">${lines.map(x=>`<div>${x}</div>`).join('')}</div>
   <h2 style="margin-top:10px">決策檢討</h2><table class="t">${r.dec.map(d=>`<tr><td>${['翻前','翻牌','轉牌','河牌'][d.s]}</td><td>${d.ok?'✔':'✘'}</td><td>你選：${CATN[d.cat]}${d.ok?'':'（建議：'+CATN[d.best]+'）'}</td><td class="mut">${d.text}</td></tr>`).join('')||'<tr><td class="mut">這手沒有需要你決策的動作</td></tr>'}</table></div>`;
 }
+/** 手牌歷史 → 四張工作表：手牌總表、決策明細、牌局紀錄、統計 */
+function histToSheets(hist=SIM.hist){
+  const ST=['翻前','翻牌','轉牌','河牌'],pad=n=>String(n).padStart(2,'0');
+  const when=t=>{if(!t)return '';const d=new Date(t);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+' '+pad(d.getHours())+':'+pad(d.getMinutes())};
+  const decs=r=>r.dec||[];
+  const sum=[['手牌#','時間','位置','底牌','公共牌','結果（bb）','攤牌','翻後練習','標記','決策數','符合建議','符合率','偏離建議的決策']];
+  const det=[['手牌#','位置','街道','你的選擇','建議的選擇','是否符合','估計勝率（%）','說明']];
+  const log=[['手牌#','步驟','內容']];
+  hist.forEach(r=>{
+    const ds=decs(r),ok=ds.filter(d=>d.ok).length;
+    sum.push([r.n,when(r.t),r.pos,cardsTxt(r.hole),r.board&&r.board.length?cardsTxt(r.board):'',{v:Math.round((r.net||0)*10)/10,s:'n1'},r.sd?'是':'否',r.flop?'是':'否',r.star?'★':'',ds.length,ds.length?ok:'',ds.length?{v:ok/ds.length,s:'pct'}:'',ds.filter(d=>!d.ok).map(d=>ST[d.s]+'：選'+CATN[d.cat]+'（建議'+CATN[d.best]+'）').join('；')]);
+    ds.forEach(d=>det.push([r.n,r.pos,ST[d.s],CATN[d.cat],CATN[d.best],d.ok?'符合':'偏離',d.eq===undefined||d.eq===null?'':{v:Math.round(d.eq*1000)/10,s:'n1'},String(d.text||'').replace(/<[^>]+>/g,'')]));
+    (r.log||[]).forEach((x,i)=>log.push([r.n,i+1,String(x).replace(/<[^>]+>/g,'')]));
+  });
+  const all=hist.flatMap(decs),okAll=all.filter(d=>d.ok).length,net=hist.reduce((a,r)=>a+(r.net||0),0);
+  const stats=[['項目','數值'],['手牌總數',hist.length],['淨收益（bb）',{v:Math.round(net*10)/10,s:'n1'}],['平均每手（bb）',hist.length?{v:Math.round(net/hist.length*100)/100,s:'n1'}:''],['決策總數',all.length],['符合建議的決策',okAll],['符合率',all.length?{v:okAll/all.length,s:'pct'}:'']];
+  ST.forEach((nm,s)=>{const x=all.filter(d=>d.s===s);stats.push([nm+'決策符合率',x.length?{v:x.filter(d=>d.ok).length/x.length,s:'pct'}:'']);});
+  const types={};all.filter(d=>!d.ok).forEach(d=>{const k=ST[d.s]+'：選'+CATN[d.cat]+'，建議'+CATN[d.best];types[k]=(types[k]||0)+1});
+  stats.push(['','']);stats.push(['常見錯誤類型','次數']);
+  Object.entries(types).sort((a,b)=>b[1]-a[1]).forEach(([k,v])=>stats.push([k,v]));
+  stats.push(['','']);stats.push(['匯出時間',when(Date.now())]);stats.push(['說明','「建議」為練習器的近似策略，不是求解器輸出；僅供學習。']);
+  return [
+    {name:'手牌總表',rows:sum,widths:[8,17,8,10,16,10,6,8,6,8,10,8,48],filter:true},
+    {name:'決策明細',rows:det,widths:[8,8,8,12,12,8,12,70],filter:true},
+    {name:'牌局紀錄',rows:log,widths:[8,6,90],filter:true},
+    {name:'統計',rows:stats,widths:[36,22]}
+  ];
+}
 function exportHist(){
-  try{const b=new Blob([JSON.stringify(SIM.hist,null,1)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='poker-hand-history.json';a.click()}catch(e){}
+  if(!SIM.hist.length){alert('目前沒有手牌紀錄可以匯出。先去「對戰」打幾手吧！');return}
+  try{
+    const d=new Date(),ymd=d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0');
+    downloadBlob(new Blob([XL.build(histToSheets())],{type:XLSX_MIME}),'poker-hand-history-'+ymd+'.xlsx');
+  }catch(e){alert('匯出失敗：'+(e&&e.message||e))}
 }
 function clearHist(){if(confirm('確定清除所有手牌歷史？')){SIM.hist=[];HR.i=null;saveHist();renderHist()}}
 
@@ -1529,6 +1668,16 @@ function tournamentUpdate(){
 }
 
 // ---- 短碼「推或棄牌」與全下跟注（含 ICM）建議 ----
+/** 面對全下：勝率比所需勝率多（少）多少 → 建議頻率（純函式，對戰與回測計算機共用） */
+function jamCallActs(m){return m>=0.03?{r:0,c:1,f:0}:m>-0.03?{r:0,c:.5,f:.5}:{r:0,c:0,f:1}}
+/** 短碼（有效籌碼 ≤ 18bb）翻前推或棄牌：回傳全下頻率與使用的範圍。BB 無人加注時不適用（回傳 null）。 */
+function shortPushActs(o){
+  const {pos,l,n,eff,raises}=o;
+  if(pos==='BB'&&raises===0)return null;
+  const rp=(n===2&&pos==='BTN')?'HU':pos,pct=shovePct(rp,eff);
+  const m=pctMap(raises===0?pct:pct*0.5),f=m.get(l)||0;
+  return {acts:{r:f,c:0,f:1-f},m,f,pct};
+}
 function shortAdvice(i){
   if(G.street!==0)return null;
   const p=G.players[i],pos=posName(i),l=handLabel(p.cards[0],p.cards[1]),n=G.nAlive;
@@ -1539,20 +1688,20 @@ function shortAdvice(i){
     const v=G.players[jam],vp=posName(jam),vrp=(n===2&&vp==='BTN')?'HU':vp,vpct=Math.round(shovePct(vrp,effStackBB(jam)));
     const r=equity(p.cards,[],expand(pctMap(vpct)),700),eq=r?r.eq:0.5;
     const isT=SIM.mode==='sng'&&!!TN,ic=isT?icmNeed(i,jam):(()=>{const cn=toCall/(potNow()+toCall);return {need:cn,chipNeed:cn,bf:1}})(),need=ic.need,m=eq-need;
-    const acts=m>=0.03?{r:0,c:1,f:0}:m>-0.03?{r:0,c:.5,f:.5}:{r:0,c:0,f:1};
+    const acts=jamCallActs(m);
     const text=`${l}（${pos}）面對 ${vp} 全下（${fmt(v.stack+v.bet)}bb，估計約前 ${vpct}% 的牌）：你的勝率 ≈ ${pc(eq)}｜${isT?'籌碼期望所需 '+pc(ic.chipNeed)+'｜<b>ICM 所需 '+pc(need)+'</b>（氣泡因子 '+ic.bf.toFixed(2)+'）':'<b>所需勝率 '+pc(need)+'</b>'}｜跟注 ${pc(acts.c)} ／ 棄牌 ${pc(acts.f)}`;
     return {acts,size:null,text,eq,mR:null,mC:null};
   }
   if(eff>18)return null;
   if(pos==='BB'&&G.pf.raises===0)return null;
-  const pct=shovePct(rp,eff);
+  const sp=shortPushActs({pos,l,n,eff,raises:G.pf.raises}),pct=sp.pct;
   if(G.pf.raises===0){
-    const m=pctMap(pct),f=m.get(l)||0;
-    return {acts:{r:f,c:0,f:1-f},size:999,mR:m,mC:null,
+    const m=sp.m,f=sp.f;
+    return {acts:sp.acts,size:999,mR:m,mC:null,
       text:`${l}（${pos}）有效籌碼 ${fmt(eff)}bb（推或棄牌區）：全下範圍約前 ${Math.round(pct)}%｜${f>0?'在範圍內 → 全下':'不在範圍內 → 棄牌'}｜全下 ${pc(f)} ／ 棄牌 ${pc(1-f)}`};
   }
-  const m=pctMap(pct*0.5),f=m.get(l)||0;
-  return {acts:{r:f,c:0,f:1-f},size:999,mR:m,mC:null,
+  const m=sp.m,f=sp.f;
+  return {acts:sp.acts,size:999,mR:m,mC:null,
     text:`${l}（${pos}）有效籌碼 ${fmt(eff)}bb，面對加注：只用最強約 ${Math.round(pct*0.5)}% 的牌再加注全下，其餘棄牌｜全下 ${pc(f)} ／ 棄牌 ${pc(1-f)}`};
 }
 
@@ -2470,7 +2619,7 @@ COURSE[0]={t:'規則與牌感',goal:'看懂牌局流程、牌型大小、下注�
  {id:'0.3',t:'底池、籌碼與 bb 單位',prac:[['用模擬比賽熟悉底池','t-sim']],
   body:()=>GOAL('會用「大盲（bb）」當單位算底池，並理解什麼是有效籌碼。')+`
   <h3>為什麼用 bb 當單位？</h3>
-  <p>撲克裡的金額通常以<b>大盲（bb）</b>來計算，而不是實際金額。這樣不管是 NT$2 的小桌還是 NT$200 的大桌，策略都能互相比較：你有 100bb、對手下注 5bb，在哪一桌的意義都一樣。<b>100bb 深度</b>是本練習器預設的標準情境。</p>
+  <p>撲克裡的金額通常以<b>大盲（bb）</b>來計算，而不是實際金額。這樣不管是小桌還是大桌，策略都能互相比較：你有 100bb、對手下注 5bb，在哪一桌的意義都一樣。<b>100bb 深度</b>是本練習器預設的標準情境。</p>
   <h3>底池怎麼算？</h3><p>把所有人在這手牌投入的籌碼加總。</p>
   ${EXAM('例：6 人桌，SB 0.5bb、BB 1bb。CO 開池加注到 2.5bb，BTN 跟注 2.5bb，其餘人棄牌（SB、BB 的盲注留在底池）。<br>底池 = 0.5 + 1 + 2.5 + 2.5 = <b>6.5bb</b>。')}
   <h3>有效籌碼</h3><p>兩個人對戰時，真正會被輸贏的上限是兩人之中<b>較短的籌碼</b>，稱為有效籌碼。你有 100bb、對手只有 40bb，有效籌碼就是 40bb——你最多只會輸贏對手的 40bb。</p>
@@ -3232,6 +3381,7 @@ const TOOL_WHEN={
  't-eq':{one:'訓練勝率直覺',what:'先憑直覺估計勝率，再看實際答案。',when:'學完 3.1（outs）之後；對戰結束覺得「不知道自己贏面多大」時。',goal:'平均誤差 < 5 個百分點。',next:'接著練「底池賠率」，把勝率拿來做決定。'},
  't-pot':{one:'面對下注時要不要跟',what:'給底池與下注，判斷跟注或棄牌。',when:'學完 3.2（所需勝率）之後，每天 5 題。',goal:'至少 20 題、正確率 80% 以上。',next:'去對戰，在真的面對下注時套用。'},
  't-calc':{one:'驗證用工具',what:'輸入手牌、公共牌與對手範圍，算出勝率。',when:'想驗證某手牌的勝率時，例如對戰結束後複盤。',goal:'不用練；需要時用。',next:'把算出的勝率拿去比所需勝率（3.2）。'},
+ 't-bt':{one:'驗證你真實遇到的牌局',what:'填入位置、籌碼（bb）、你的牌、公共牌與局面，檢查那一手有沒有打錯，並可匯出 Excel。',when:'打完真實牌局或對戰後覺得「那手好像打錯了」時；一次檢查一個決策點。',goal:'不用背；用來對照，累積「偏離」的類型就是你的弱點。',next:'回對戰或練習，針對常偏離的情境加強。'},
  't-sim':{one:'策略提示 → 無提示',what:'和電腦對手打牌，行動前可看提示，結束後有檢討。',when:'學完階段 2 開始。先用「策略提示」邊打邊對照；符合建議的比例穩定在 80% 以上，再改「無提示」測試自己。每打完看「本手檢討」。',goal:'每天 3–5 手；建議先打 6 人現金桌 100bb。錦標賽、9 人桌留到進階。',next:'到「我的 → 手牌歷史」複盤常犯的錯誤。'},
  't-adv':{one:'新手路徑完成後再來',what:'GTO 概念、進階與剝削、錦標賽與 ICM、籌碼深度與尺度。',when:'完成新手路徑之後。',goal:'依興趣選讀，每課開頭有新名詞說明。',next:'搭配「情境練習」做專項練習。'},
  't-scn':{one:'專項練習：短碼、尺度',what:'短碼推或棄牌、面對全下、長碼翻後下注、尺度解讀。',when:'完成階段 4 之後；想補強某個弱項時。',goal:'每種題型 15–20 題。',next:'回對戰實際應用。'},
@@ -3587,14 +3737,15 @@ renderSim=function(){
 
 /* ===== 授權與試用（免費版／完整版）===== */
 /* 付費牆開關：正式上線前保持 false（全部功能開放）。測試版建置時由 build 腳本改為 true。 */
-const LIC_ENABLED=/*LIC*/true;
+const LIC_ENABLED=/*LIC*/true||STORE_MODE;
 const LIC_PUB={"kty":"EC","x":"6MkgraYmrKIjiNFqCwEQ1Bei3n67XYShZE_Ue0GZw70","y":"sjj76F6lYOqI3yaSpOoeESxmDfZXvblvReG_afVYsWg","crv":"P-256"};
 const LIC_CFG={price:/*PRICE*/"NT$500（一次買斷）",buyUrl:/*BUY_URL*/"https://line.me/ti/p/~iven820101",buyHow:/*BUY_HOW*/"加 LINE 好友（ID：iven820101）洽購"};
-const LIC_REVOKED=[];            // 退款／外流的訂單編號（把 o 欄位放進來即可停用）
-const FREE_SIM_DAILY=20;         // 免費版：每天對戰手數
-const LOCK_TABS={'t-eq':'勝率預測與 Outs 教練','t-pot':'底池賠率練習','t-adv':'進階課程','t-scn':'情境練習','t-icm':'ICM 練習','t-kuhn':'CFR 演示'};
+const LIC_REVOKED=/*REVOKED*/["M-REHEARSAL-001"];            // 退款／外流的訂單編號；建置時自動帶入 sales/revoked.json（用發碼工具的「停用」按鈕管理）
+const FREE_SIM_DAILY=STORE_MODE?10:20;   // 免費版每天對戰手數（商店版 10 手，網頁版 20 手）         // 免費版：每天對戰手數
+const LOCK_TABS={'t-eq':'勝率預測與 Outs 教練','t-pot':'底池賠率練習','t-adv':'進階課程','t-scn':'情境練習','t-icm':'ICM 練習','t-kuhn':'CFR 演示','t-bt':'回測計算機'};
 const FREE_LEVELS=2;             // 免費版開放課程階段 1–2（L0、L1）
-let LIC={ok:!LIC_ENABLED,info:null,pending:false};
+const lsGetEarly=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+let LIC={ok:!LIC_ENABLED||(STORE_MODE&&lsGetEarly('gtoStoreOwned')==='1'),info:null,pending:false};
 const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
 const lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
 const lsDel=k=>{try{localStorage.removeItem(k)}catch(e){}};
@@ -3619,7 +3770,7 @@ async function licActivate(code){
 }
 function licRemove(){lsDel('gtoLic');location.reload()}
 (async function licInit(){
-  if(!LIC_ENABLED)return;
+  if(!LIC_ENABLED||STORE_MODE)return;       // 商店版不使用授權碼
   const c=lsGet('gtoLic');if(!c)return;
   LIC={ok:true,info:null,pending:true};           // 先樂觀開放，避免畫面閃一下鎖頭
   const r=await licVerify(c);
@@ -3633,7 +3784,8 @@ function freeLeft(){return Math.max(0,FREE_SIM_DAILY-freeUsed())}
 function freeBump(){lsSet('gtoFree',JSON.stringify({d:todayKey(),h:freeUsed()+1}))}
 /* 付費牆畫面 */
 function paywallHTML(what){
-  const buy=LIC_CFG.buyUrl?`<a class="b big" href="${LIC_CFG.buyUrl}" target="_blank" rel="noopener" style="display:inline-block;text-decoration:none">前往購買（${LIC_CFG.price}）</a>`:`<div class="mut">${LIC_CFG.buyHow}</div>`;
+  if(STORE_MODE)return storePaywallHTML(what);
+  const buy=LIC_CFG.buyUrl?`<a class="b big" href="${LIC_CFG.buyUrl}" target="_blank" rel="noopener" style="display:inline-block;text-decoration:none">前往購買（${String(LIC_CFG.price).replace(/（.*）/,"")}）</a>`:`<div class="mut">${LIC_CFG.buyHow}</div>`;
   return `<div class="panel paywall"><h2>🔒 ${what}</h2>
   <div>這是<b>完整版</b>內容。免費版已包含：階段 1–2 課程（看懂牌局、翻前）、翻前範圍練習、示範牌局、速查手冊、計算機，以及每天 ${FREE_SIM_DAILY} 手 6 人桌對戰。</div>
   <div style="margin:8px 0"><b>完整版加贈：</b>階段 3–5 全部課程、勝率預測與 Outs 教練、底池賠率、9 人桌與錦標賽（ICM）、情境練習、進階課程、對戰無次數限制。${LIC_CFG.price}，買一次永久使用，不訂閱。</div>
@@ -3643,6 +3795,7 @@ function paywallHTML(what){
   <div class="mut" style="margin-top:8px">本站為教學與練習用途，不含真錢賭博，也不保證獲利。</div></div>`;
 }
 function bindPay(root){
+  if(STORE_MODE&&typeof bindStoreButtons==='function')bindStoreButtons(root||document);
   (root||document).querySelectorAll('.paywall,.licpanel').forEach(p=>{
     const go=p.querySelector('.lic-go'),inp=p.querySelector('.lic-code'),msg=p.querySelector('.lic-msg');
     if(!go||go.dataset.b)return;go.dataset.b=1;
@@ -3665,7 +3818,8 @@ show=function(id){
   if(id==='t-install'||id==='t-stat')licPanel(id);
 };
 function licPanel(host){
-  const el=document.getElementById(host);if(!el||!LIC_ENABLED)return;const old=el.querySelector('.licpanel');if(old)old.remove();
+  const el=document.getElementById(host);if(!el||!LIC_ENABLED)return;
+  if(STORE_MODE){const old=el.querySelector('.licpanel');if(old)old.remove();const d=document.createElement('div');d.className='panel licpanel';d.innerHTML=storeLicPanelHTML();el.insertBefore(d,el.firstChild);bindPay(el);return}const old=el.querySelector('.licpanel');if(old)old.remove();
   const d=document.createElement('div');d.className='panel licpanel';
   if(LIC.ok){
     const i=LIC.info;
@@ -3697,7 +3851,7 @@ renderCourse=function(){
     if(m&&+m[1]>=FREE_LEVELS){const s=r.querySelector('span');if(s&&!/🔒/.test(s.textContent))s.textContent='🔒'}
   });
   if(typeof CV!=='undefined'&&CV.lv===null&&!el.querySelector('.freebar')){
-    el.insertAdjacentHTML('afterbegin',`<div class="res freebar"><b>免費版</b>：階段 1–2 全部開放。階段 3 以上、勝率與賠率練習、9 人桌／錦標賽需完整版（${LIC_CFG.price}）。<a href="#" onclick="show('t-install');return false">輸入授權碼</a></div>`);
+    el.insertAdjacentHTML('afterbegin',STORE_MODE?storeFreebarHTML():`<div class="res freebar"><b>免費版</b>：階段 1–2 全部開放。階段 3 以上、勝率與賠率練習、9 人桌／錦標賽需完整版（${LIC_CFG.price}）。<a href="#" onclick="show('t-install');return false">輸入授權碼</a></div>`);
   }
 };
 /* 對戰：免費版限 6 人桌現金局、每天 N 手 */
@@ -3724,6 +3878,462 @@ renderSim=function(){
   }
 };
 
+
+/* 商店版：法律文件連到官網（外部連結） */
+if(STORE_MODE){
+  document.querySelectorAll('#sitefoot a').forEach(a=>{a.href=STORE_SITE+a.getAttribute('href');a.target='_blank';a.rel='noopener'});
+}
+/* ===== 商店版：Google Play 內購（一次買斷，非訂閱）===== */
+// 只在 STORE_MODE（商店版建置）啟用。內購外掛：@capgo/native-purchases（自動確認 Google Play 購買）。
+// 解鎖狀態以「Google Play 上這個帳號擁有的商品」為準：啟動與回到前景時重新查詢；
+// 離線時沿用上次結果；退款後商品消失，下次查詢成功就會自動回到免費版。
+const STORE_PRODUCT_ID=/*PRODUCT_ID*/"full_unlock";        // 與 Play Console 的商品 ID 相同
+const BILL={supported:false,loading:false,product:null,busy:false,msg:'',kind:'',inited:false};
+const billPlugin=()=>{try{const P=window.Capacitor&&window.Capacitor.Plugins;return (P&&P.NativePurchases)||null}catch(e){return null}};
+const billEsc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const billPrice=()=>BILL.product&&BILL.product.priceString?String(BILL.product.priceString):'';
+
+function billMsg(t,kind){
+  BILL.msg=t||'';BILL.kind=kind||'';
+  document.querySelectorAll('.store-msg').forEach(e=>{e.textContent=BILL.msg;e.style.color=kind==='ok'?'#4cff9a':kind==='err'?'#ff8a80':''});
+}
+function billErrText(e){
+  const m=String((e&&(e.message||e.code))||e||'');
+  if(/cancel/i.test(m)||/USER_CANCEL/i.test(m))return '已取消購買';
+  if(/already.*owned|ITEM_ALREADY_OWNED/i.test(m))return '你已經購買過了，請按「恢復購買」。';
+  if(/network|SERVICE_UNAVAILABLE|offline|timeout/i.test(m))return '網路不穩，請稍後再試。';
+  return '購買沒有完成，請稍後再試。';
+}
+function refreshStoreButtons(){
+  const price=billPrice();
+  document.querySelectorAll('.store-buy').forEach(b=>{
+    b.disabled=BILL.busy||!price;
+    b.textContent=price?'解鎖完整版 · '+price:(BILL.loading?'載入價格中…':'無法取得價格');
+  });
+  document.querySelectorAll('.store-restore').forEach(b=>{b.disabled=BILL.busy});
+}
+function billRerender(){
+  // 被鎖的頁面在未購買時內容已被內購畫面取代；解鎖後要把原本的畫面重新畫出來
+  const REDRAW={'t-eq':'renderEq','t-pot':'renderPot','t-kuhn':'renderKuhn','t-bt':'renderBt'};
+  if(LIC.ok){for(const id of Object.keys(REDRAW)){try{const f=window[REDRAW[id]]||(0,eval)(REDRAW[id]);if(typeof f==='function')f()}catch(e){}}}
+  const on=document.querySelector('section.on');if(!on||typeof show!=='function')return;
+  try{show(on.id)}catch(e){}
+}
+function billSetOwned(own){
+  const was=LIC.ok;own=!!own;
+  try{localStorage.setItem('gtoStoreOwned',own?'1':'0')}catch(e){}
+  LIC={ok:own,info:own?{o:'google-play',t:0}:null,pending:false};
+  if(was!==LIC.ok)billRerender();
+}
+const billOwns=x=>x&&x.productIdentifier===STORE_PRODUCT_ID&&!x.revocationDate&&(x.purchaseState===undefined||x.purchaseState===null||String(x.purchaseState)==='1');
+/** 向商店查詢目前帳號是否擁有完整版。查詢失敗（例如離線）時不改變現況。 */
+async function billRefresh(){
+  const p=billPlugin();if(!p)return null;
+  try{
+    const r=await p.getPurchases({productType:'inapp'});
+    const list=(r&&r.purchases)||[];
+    const mine=list.filter(x=>x&&x.productIdentifier===STORE_PRODUCT_ID);
+    const own=mine.some(billOwns);
+    BILL.pending=!own&&mine.some(x=>String(x.purchaseState)==='0');
+    billSetOwned(own);
+    return own;
+  }catch(e){return null}
+}
+async function billInit(){
+  if(!STORE_MODE||BILL.inited)return;BILL.inited=true;
+  const p=billPlugin();
+  if(!p){billMsg('目前無法連線到商店。請使用從 Google Play 安裝的 App。','err');refreshStoreButtons();return}
+  BILL.loading=true;refreshStoreButtons();
+  try{
+    const s=await p.isBillingSupported();BILL.supported=!!(s&&s.isBillingSupported);
+    if(!BILL.supported){billMsg('這台裝置不支援 Google Play 付款。','err');return}
+    try{const r=await p.getProduct({productIdentifier:STORE_PRODUCT_ID,productType:'inapp'});BILL.product=(r&&r.product)||null}
+    catch(e){billMsg('暫時無法取得價格，請檢查網路後再試。','err')}
+    await billRefresh();
+    if(typeof p.addListener==='function')p.addListener('transactionUpdated',()=>{billRefresh()});
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)billRefresh()});
+  }catch(e){billMsg(billErrText(e),'err')}
+  finally{BILL.loading=false;refreshStoreButtons();billRerender()}
+}
+async function billBuy(){
+  const p=billPlugin();if(!p){billMsg('目前無法連線到商店。','err');return}
+  if(BILL.busy||LIC.ok)return;
+  BILL.busy=true;refreshStoreButtons();billMsg('開啟 Google Play…');
+  try{
+    const t=await p.purchaseProduct({productIdentifier:STORE_PRODUCT_ID,productType:'inapp',quantity:1});
+    if(t&&t.purchaseState!==undefined&&t.purchaseState!==null&&String(t.purchaseState)==='0')billMsg('付款處理中，完成後會自動解鎖。');
+    else{billSetOwned(true);billMsg('解鎖成功，謝謝支持！','ok')}
+  }catch(e){const m=billErrText(e);billMsg(m,m==='已取消購買'?'':'err')}
+  finally{
+    BILL.busy=false;refreshStoreButtons();
+    if(!LIC.ok){const own=await billRefresh();if(own)billMsg('解鎖成功，謝謝支持！','ok')}   // 有些情況購買已完成但回傳例外，再查一次
+  }
+}
+async function billRestore(){
+  const p=billPlugin();if(!p){billMsg('目前無法連線到商店。','err');return}
+  if(BILL.busy)return;BILL.busy=true;refreshStoreButtons();billMsg('查詢中…');
+  try{
+    try{if(typeof p.restorePurchases==='function')await p.restorePurchases()}catch(e){}
+    const own=await billRefresh();
+    if(own)billMsg('已恢復完整版。','ok');
+    else if(own===null)billMsg('無法連線到商店，請稍後再試。','err');
+    else billMsg(BILL.pending?'付款處理中，完成後會自動解鎖。':'這個 Google 帳號沒有找到購買紀錄。','');
+  }finally{BILL.busy=false;refreshStoreButtons()}
+}
+
+/* ---- 商店版畫面 ---- */
+function storePaywallHTML(what){
+  const price=billPrice();
+  return `<div class="panel paywall"><h2>🔒 ${billEsc(what)}</h2>
+  <div>這是<b>完整版</b>內容。免費版已包含：階段 1–2 課程（看懂牌局、翻前）、翻前範圍練習、示範牌局、速查手冊、計算機，以及每天 ${FREE_SIM_DAILY} 手 6 人桌對戰。</div>
+  <div style="margin:8px 0"><b>完整版加贈：</b>階段 3–5 全部課程、勝率預測與 Outs 教練、底池賠率、9 人桌與錦標賽（ICM）、情境練習、進階課程、對戰無次數限制。一次買斷，不訂閱。</div>
+  <button class="b big store-buy"${BILL.busy||!price?' disabled':''}>${price?'解鎖完整版 · '+billEsc(price):(BILL.loading?'載入價格中…':'無法取得價格')}</button>
+  <button class="b s store-restore">恢復購買</button>
+  <div class="store-msg" aria-live="polite" style="margin-top:6px;min-height:20px">${billEsc(BILL.msg)}</div>
+  <div class="mut" style="margin-top:8px">本 App 為教學與練習用途，不含真錢賭博，也不保證獲利。付款與退款由 Google Play 處理。</div></div>`;
+}
+function storeLicPanelHTML(){
+  if(LIC.ok)return `<h2>完整版</h2><div class="res ok"><b>✔ 完整版已解鎖</b><div class="mut">感謝支持！換手機時，用同一個 Google 帳號按「重新檢查購買狀態」即可。</div></div><button class="b s store-restore">重新檢查購買狀態</button><div class="store-msg" aria-live="polite" style="min-height:20px"></div>`;
+  const price=billPrice();
+  return `<h2>完整版</h2><div>目前是<b>免費版</b>。今日剩餘對戰手數：<b>${freeLeft()}</b>/${FREE_SIM_DAILY}。</div>
+  <button class="b big store-buy"${BILL.busy||!price?' disabled':''}>${price?'解鎖完整版 · '+billEsc(price):(BILL.loading?'載入價格中…':'無法取得價格')}</button><button class="b s store-restore">恢復購買</button>
+  <div class="store-msg" aria-live="polite" style="min-height:20px">${billEsc(BILL.msg)}</div>`;
+}
+function storeFreebarHTML(){
+  return `<div class="res freebar"><b>免費版</b>：階段 1–2 全部開放，對戰每天 ${FREE_SIM_DAILY} 手。階段 3 以上、勝率與賠率練習、9 人桌與錦標賽、進階內容需解鎖完整版。<button class="b s" style="margin-top:6px" onclick="show('t-eq')">解鎖完整版</button></div>`;
+}
+function bindStoreButtons(root){
+  (root||document).querySelectorAll('.store-buy').forEach(b=>{if(b.dataset.sb)return;b.dataset.sb=1;b.onclick=billBuy});
+  (root||document).querySelectorAll('.store-restore').forEach(b=>{if(b.dataset.sb)return;b.dataset.sb=1;b.onclick=billRestore});
+  refreshStoreButtons();
+}
+/* ============ 回測計算機：把「遇到的真實牌局」填進來，檢查那一手有沒有打錯 ============ */
+// 輸入：桌型、位置、有效籌碼（bb）、你的底牌、公共牌（0／3／4／5 張）、局面（翻前怎麼進來／底池／對手下注）、你實際的行動。
+// 輸出：建議頻率（加注／跟注／棄牌）、你的行動是否符合、勝率與所需勝率、期望值、說明。
+// 判斷表與對戰共用（pfActs／postActs／shortPushActs／jamCallActs），結果與對戰中的「策略提示」一致。
+// 這是近似策略，不是求解器輸出；對手實際風格、你對他的讀牌，都會讓最佳打法不同。
+const BT_STREETS=['翻前','','','翻牌','轉牌','河牌'];
+const BT_LINES=[['hero-open','我開池，對手跟注'],['villain-open','對手開池，我跟注'],['hero-3bet','我 3-bet，對手跟注'],['villain-3bet','我開池，對手 3-bet，我跟注'],['other','其他（limp、不確定）']];
+const BT_PRE=[['none','前面沒人加注'],['open','有人開池（加注）'],['3bet','有人 3-bet'],['4bet','有人 4-bet 以上'],['jam','有人全下']];
+const btNum=(v,d)=>{const x=parseFloat(v);return Number.isFinite(x)?x:d};
+const btPct=x=>Math.round(x*100)+'%';
+const btEsc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/** 檢查輸入；回傳 {errors:[...],warnings:[...]} */
+function btValidate(inp){
+  const errors=[],warnings=[],ps=POS_ORDER[inp.n]||[];
+  if(inp.n!==6&&inp.n!==9)errors.push('桌型只能是 6 人桌或 9 人桌');
+  if(!ps.includes(inp.pos))errors.push('請選擇你的位置');
+  if(!(inp.eff>=1&&inp.eff<=2000))errors.push('有效籌碼請填 1–2000 bb');
+  if(!inp.hole||inp.hole.length!==2)errors.push('請填入你的兩張底牌');
+  const all=[...(inp.hole||[]),...(inp.board||[])];
+  if(new Set(all).size!==all.length)errors.push('有重複的牌（同一張牌只能出現一次）');
+  const bl=(inp.board||[]).length;
+  if(![0,3,4,5].includes(bl))errors.push('公共牌只能是 0 張（翻前）或 3／4／5 張（翻牌／轉牌／河牌），目前是 '+bl+' 張');
+  if(!['f','c','r'].includes(inp.act&&inp.act.cat))errors.push('請選擇你實際的行動（棄牌／跟注／加注）');
+  if(bl===0&&inp.pre){
+    if(inp.pre.ctx==='open'||inp.pre.ctx==='3bet'||inp.pre.ctx==='4bet'){
+      if(!(inp.pre.size>=1))errors.push('請填對手加注到多少 bb（至少 1）');
+      if(inp.pre.ctx==='open'&&!ps.includes(inp.pre.openerPos))errors.push('請選擇開池的位置');
+      if(inp.pre.ctx==='open'&&inp.pre.openerPos===inp.pos)errors.push('開池的位置不能和你的位置相同');
+    }
+    if(inp.pre.ctx==='jam'){
+      if(!(inp.pre.pot>0))errors.push('請填底池大小（含對手全下的金額）');
+      if(!(inp.pre.call>0))errors.push('請填你要跟注多少 bb');
+      if(!ps.includes(inp.pre.openerPos))errors.push('請選擇全下的對手位置');
+    }
+    if(inp.eff>18&&inp.pre.ctx==='none'&&inp.pos==='BB')warnings.push('大盲沒人加注時可以免費看牌，沒有「加注／棄牌」的問題。');
+  }
+  if(bl>=3&&inp.flop){
+    if(!(inp.flop.pot>0))errors.push('請填底池大小（bb，對手下注「之前」）');
+    if(!(inp.flop.bet>=0))errors.push('對手下注金額不能是負數（沒人下注請填 0）');
+    if(!ps.includes(inp.flop.villainPos))errors.push('請選擇主要對手的位置');
+    if(inp.flop.villainPos===inp.pos)errors.push('對手的位置不能和你的位置相同');
+    if(!(inp.flop.nOpp>=1&&inp.flop.nOpp<=3))errors.push('對手人數請填 1–3');
+    if(inp.flop.bet>inp.eff)warnings.push('對手下注比你的有效籌碼還大，實際上你最多只能跟到有效籌碼。');
+  }
+  return {errors,warnings};
+}
+
+/** 主要對手在翻後的牌型範圍（combos 陣列） */
+function btVillainRange(inp){
+  const f=inp.flop,v=f.villainPos,hero=inp.pos,n=inp.n;let map;
+  const face=(a,b)=>FACE[FACEKEY[p6(a)+'|'+p6(b)]];
+  switch(f.line){
+    case 'hero-open':{const sc=face(v,hero);map=wmaps(sc||(v==='SB'?GEN.sb:GEN.g1)).mC;break}      // 對手面對我開池時「跟注」的範圍
+    case 'villain-open':map=rangeFor(v,n);break;                                                     // 對手的開池範圍
+    case 'hero-3bet':map=wmaps(GEN.g2).mC;break;                                                    // 對手面對我 3-bet 時跟注的範圍
+    case 'villain-3bet':{const sc=face(v,hero);map=wmaps(sc||GEN.g1).mR;break}                        // 對手 3-bet 我的範圍
+    default:map=wmaps(GEN.g1).mC;
+  }
+  let rg=expand(map);
+  const board=inp.board;
+  for(let i=0;i<(f.priorBets|0);i++)rg=narrowBet(rg,board,keepForSize(0.5));    // 前面街道下注過：留下較強的牌
+  for(let i=0;i<(f.priorCalls|0);i++)rg=narrowCall(rg,board);                  // 前面街道跟注過：偏中等牌力
+  if(f.bet>0)rg=narrowBet(rg,board,keepForSize(f.bet/Math.max(0.5,f.pot)));    // 這條街的下注尺度
+  return rg;
+}
+
+/** 分析一個決策點。回傳 {ok:false,errors} 或完整結果。 */
+function btAnalyze(inp,opt={}){
+  const v=btValidate(inp);if(v.errors.length)return {ok:false,errors:v.errors,warnings:v.warnings};
+  const iters=opt.iters||6000,bl=inp.board.length,hole=inp.hole,pos=inp.pos,l=handLabel(hole[0],hole[1]),cat=inp.act.cat;
+  const R={ok:true,warnings:v.warnings,street:bl===0?0:bl-2,streetName:BT_STREETS[bl]||'翻前',label:l,pos,hole,board:inp.board,cat,lines:[],stats:{}};
+  let acts,size=null,kind='post',facing=false;
+  if(bl===0){
+    kind='pre';const ctx=inp.pre.ctx,n=inp.n,eff=inp.eff;
+    if(ctx==='jam'){
+      // 面對全下：用對手的推牌範圍估勝率
+      const vp=inp.pre.openerPos,vrp=(inp.n===2&&vp==='BTN')?'HU':vp,veff=inp.pre.vEff>0?inp.pre.vEff:eff,vpct=Math.round(shovePct(vrp,veff));
+      const r=equity(hole,[],expand(pctMap(vpct)),iters),eq=r?r.eq:0.5,call=Math.min(inp.pre.call,eff),need=call/(inp.pre.pot+call),m=eq-need;
+      acts=jamCallActs(m);facing=true;size=null;
+      Object.assign(R.stats,{eq,need,potAfter:inp.pre.pot,toCall:call});
+      R.lines.push(`對手 ${vp} 全下，估計約前 ${vpct}% 的牌（有效籌碼 ${fmt(veff)}bb 的推牌範圍）。`);
+      R.lines.push(`你的勝率 ≈ <b>${btPct(eq)}</b>；跟 ${fmt(call)}bb 要贏 ${fmt(inp.pre.pot)}bb，所需勝率 <b>${btPct(need)}</b>。${m>=0.03?'勝率明顯高於所需 → 跟注。':m>-0.03?'接近臨界點，跟注與棄牌差異很小。':'勝率不夠 → 棄牌。'}`);
+      R.stats.ev={call:eq*inp.pre.pot-(1-eq)*call,fold:0};
+    }else{
+      const raises=ctx==='none'?0:ctx==='open'?1:ctx==='3bet'?2:3;
+      let sp=null;
+      if(eff<=18&&!(pos==='BB'&&raises===0))sp=shortPushActs({pos,l,n,eff,raises});
+      if(sp){
+        acts=sp.acts;size=999;facing=raises>0;R.pct=sp.pct;R.shortMap=sp.m;
+        R.lines.push(`有效籌碼只有 ${fmt(eff)}bb，進入<b>推或棄牌</b>區：${raises===0?'全下範圍約前 '+Math.round(sp.pct)+'% 的牌':'面對加注只用最強約前 '+Math.round(sp.pct*0.5)+'% 的牌再加注全下'}。`);
+        R.lines.push(sp.f>0?`${l} 在範圍內 → 全下（頻率約 ${btPct(sp.f)}）。`:`${l} 不在範圍內 → 棄牌。`);
+      }else{
+        const pa=pfActs({pos,l,raises,openerPos:ctx==='open'?inp.pre.openerPos:null,curBet:ctx==='none'?1:inp.pre.size,nAlive:n});
+        acts=pa.acts;size=pa.size;facing=raises>0;R.pfa=pa;
+        R.lines.push(`${pa.ctx}：${l} 建議 加注 ${btPct(acts.r)}／跟注${acts.c&&raises===0?'（過牌）':''} ${btPct(acts.c)}／棄牌 ${btPct(acts.f)}。`);
+        if(raises===0&&pos!=='BB'){const rg=pa.mR,pct=expand(rg).reduce((s,x)=>s+x.w,0)/1326*100;R.lines.push(`${pos} 的開池範圍約佔全部起手牌的 ${pct.toFixed(1)}%（${n}人桌）。`)}
+        R.scKey=pa;
+      }
+    }
+  }else{
+    const f=inp.flop,pot0=f.pot,bet=f.bet,pot=pot0+bet,toCall=Math.min(bet,inp.eff);facing=toCall>0;
+    const rg=btVillainRange(inp),r=equity(hole,inp.board,rg,iters);
+    let eq=r?r.eq:0.5;eq=Math.max(0,eq-0.04*Math.max(0,f.nOpp-1));
+    const pa=postActs({eq,pot,toCall,curBet:bet,street:bl-2,nOpp:f.nOpp});
+    acts=pa.acts;size=pa.size;
+    const spr=Math.max(0,inp.eff)/Math.max(0.5,pot);
+    Object.assign(R.stats,{eq,need:pa.need,potAfter:pot,toCall,spr,nOpp:f.nOpp,potBefore:pot0,bet});
+    R.stats.mdf=facing?pot0/(pot0+bet):null;
+    if(facing){R.stats.ev={call:eq*pot-(1-eq)*toCall,fold:0};R.stats.frac=bet/pot0}
+    const made=HAND_NAMES[Math.floor(eval7([...hole,...inp.board])/371293)];R.made=made;R.texture=boardTexture(inp.board);
+    R.lines.push(`你的牌型：<b>${made}</b>｜牌面：${R.texture}。`);
+    R.lines.push(`估計勝率 <b>${btPct(eq)}</b>（對手範圍依翻前進池方式與下注尺度推估${f.nOpp>1?'，多人底池已折減':''}）。`);
+    if(facing){
+      R.lines.push(`對手下注 ${fmt(bet)}bb（約底池的 ${Math.round(bet/pot0*100)}%）：${sizeRead(bet/pot0)}。`);
+      R.lines.push(`跟 ${fmt(toCall)}bb 要贏 ${fmt(pot)}bb → 所需勝率 <b>${btPct(pa.need)}</b>；最低防守頻率約 ${btPct(R.stats.mdf)}。`);
+    }else R.lines.push('目前沒有人下注（對手過牌，或由你先行動）。');
+    if(bl<5){const oa=ocAnalyze(hole,inp.board),k=oa.outs.length;if(k>0){const pct=bl===3?(1-(47-k)*(46-k)/(47*46))*100:k/46*100;R.outs=k;R.outsPct=pct;R.lines.push(`補牌 outs：${k} 張，到河牌前補中約 ${pct.toFixed(0)}%（口訣：${bl===3?'翻牌 ×4':'轉牌 ×2'}）。`)}}
+    R.lines.push(`SPR（籌碼 ÷ 底池）≈ ${spr.toFixed(1)}${spr<3?'：籌碼相對底池很淺，容易變成全下對決':spr>8?'：籌碼很深，要小心大底池':''}。`);
+  }
+  R.acts=acts;R.size=size;R.facing=facing;R.kind=kind;
+  const best=['f','c','r'].reduce((b,k)=>acts[k]>acts[b]?k:b,'c');
+  // 不需要面對下注時，「棄牌」等同過牌（和對戰一致）
+  const eff=(cat==='f'&&!facing&&!(kind==='pre'&&!(inp.pre.ctx==='none'&&pos==='BB')))?'c':cat;
+  const freq=acts[eff]||0;
+  R.best=best;R.freq=freq;R.level=freq>=0.5?'ok':freq>=0.15?'mixed':'bad';
+  const NAME={f:'棄牌',c:facing||kind==='pre'&&inp.pre&&inp.pre.ctx!=='none'?'跟注':(kind==='pre'?'過牌／跟注':'過牌'),r:kind==='pre'?'加注':(facing?'加注':'下注')};
+  R.catName=NAME[eff];R.bestName=NAME[best];
+  R.verdictText=R.level==='ok'?`✔ 符合建議：你選的「${R.catName}」是建議的主流打法（約 ${btPct(freq)}）。`
+    :R.level==='mixed'?`◐ 可以接受：「${R.catName}」只佔建議的 ${btPct(freq)}（混合策略的一部分），但主流打法是「${R.bestName}」（${btPct(acts[best])}）。`
+    :`✘ 偏離建議：你選「${R.catName}」，建議頻率只有 ${btPct(freq)}；建議打法是「${R.bestName}」（${btPct(acts[best])}）。`;
+  if(kind==='pre'&&inp.pre.ctx==='none'&&pos==='BB'&&eff==='r'){
+    R.level='mixed';R.verdictText='◐ 大盲沒人加注時，對戰的建議只有過牌（簡化假設）。若前面有人 limp，用較大尺碼「隔離加注」也是常見打法，這裡不判定對錯。';
+  }
+  // 期望值（只有「面對下注」時才算得出跟注 vs 棄牌）
+  if(R.stats.ev){
+    const ev=R.stats.ev.call;
+    R.lines.push(`跟注的期望值約 <b>${ev>=0?'+':''}${ev.toFixed(1)}bb</b>（棄牌＝0）。${eff==='f'&&ev>0.3?'你棄牌放掉了約 '+ev.toFixed(1)+'bb 的獲利機會。':eff==='c'&&ev<-0.3?'這次跟注長期會虧約 '+(-ev).toFixed(1)+'bb。':''}`);
+    R.evNote=eff==='f'&&ev>0.3?`棄牌錯過約 ${ev.toFixed(1)}bb`:eff==='c'&&ev<-0.3?`跟注長期虧約 ${(-ev).toFixed(1)}bb`:'';
+  }
+  if(acts.r>0&&size&&kind==='post')R.lines.push(`若要${facing?'加注':'下注'}，建議尺碼約 <b>${size}bb</b>。`);
+  if(acts.r>0&&size&&kind==='pre')R.lines.push(`建議${size>=999?'全下':'加注到 約 '+size+'bb'}。`);
+  return R;
+}
+
+/* ------------------------------ 介面 ------------------------------ */
+const BT={sel:'hero',n:6,pos:'BTN',eff:100,hole:[],board:[],target:'hole',
+  pre:{ctx:'none',openerPos:'CO',size:2.5,pot:5,call:10,vEff:''},
+  flop:{line:'villain-open',villainPos:'BB',pot:6,bet:4,nOpp:1,priorBets:0,priorCalls:0},
+  act:{cat:'c'},res:null,msg:'',log:[]};
+try{
+  const j=JSON.parse(localStorage.getItem('gtoBtLast')||'null');
+  if(j&&typeof j==='object'){
+    if(j.n===6||j.n===9)BT.n=j.n;
+    if(POS_ORDER[BT.n].includes(j.pos))BT.pos=j.pos;
+    if(j.eff!==undefined&&j.eff!==null)BT.eff=j.eff;
+    if(Array.isArray(j.hole))BT.hole=j.hole.filter(c=>Number.isInteger(c)&&c>=0&&c<52).slice(0,2);
+    if(Array.isArray(j.board))BT.board=j.board.filter(c=>Number.isInteger(c)&&c>=0&&c<52).slice(0,5);
+    if(j.pre&&typeof j.pre==='object')Object.assign(BT.pre,j.pre);
+    if(j.flop&&typeof j.flop==='object')Object.assign(BT.flop,j.flop);
+    if(j.act&&['f','c','r'].includes(j.act.cat))BT.act.cat=j.act.cat;
+  }
+}catch(e){}
+try{const j=JSON.parse(localStorage.getItem('gtoBt')||'[]');if(Array.isArray(j))BT.log=j}catch(e){}
+function btSave(){try{localStorage.setItem('gtoBtLast',JSON.stringify({n:BT.n,pos:BT.pos,eff:BT.eff,hole:BT.hole,board:BT.board,pre:BT.pre,flop:BT.flop,act:BT.act}));localStorage.setItem('gtoBt',JSON.stringify(BT.log.slice(-100)))}catch(e){}}
+const btInput=()=>({n:BT.n,pos:BT.pos,eff:btNum(BT.eff,NaN),hole:BT.hole.slice(),board:BT.board.slice(),
+  pre:{ctx:BT.pre.ctx,openerPos:BT.pre.openerPos,size:btNum(BT.pre.size,NaN),pot:btNum(BT.pre.pot,NaN),call:btNum(BT.pre.call,NaN),vEff:btNum(BT.pre.vEff,0)},
+  flop:{line:BT.flop.line,villainPos:BT.flop.villainPos,pot:btNum(BT.flop.pot,NaN),bet:btNum(BT.flop.bet,NaN),nOpp:parseInt(BT.flop.nOpp,10),priorBets:parseInt(BT.flop.priorBets,10)||0,priorCalls:parseInt(BT.flop.priorCalls,10)||0},
+  act:{cat:BT.act.cat}});
+const btCardChip=(c,kind,i)=>`<span class="card ${(SUITS[(c/13)|0]==='h'||SUITS[(c/13)|0]==='d')?'r':''}">${RANKS[c%13]}${SYM[SUITS[(c/13)|0]]}<button type="button" class="btx" data-del="${kind}:${i}" aria-label="移除 ${cardStr(c)}">✕</button></span>`;
+function btPicker(){
+  const used=new Set([...BT.hole,...BT.board]);let h='<div class="btgrid" role="group" aria-label="選牌">';
+  for(let su=0;su<4;su++)for(let r=12;r>=0;r--){const c=su*13+r,s=SUITS[su];
+    h+=`<button type="button" class="btc ${s==='h'||s==='d'?'r':''}${used.has(c)?' used':''}" data-c="${c}"${used.has(c)?' disabled':''} aria-label="${RANKS[r]}${{s:'黑桃',h:'紅心',d:'方塊',c:'梅花'}[s]}">${RANKS[r]}<small>${SYM[s]}</small></button>`}
+  return h+'</div>';
+}
+/** 可點選的牌桌位置圖：你固定在下方，點座位設定「你」或「對手」的位置 */
+function btTable(){
+  const n=BT.n,ord=POS_ORDER[n],h=ord.indexOf(BT.pos),L=seatLayout(n),btn=ord.indexOf('BTN');
+  const pre=BT.board.length===0,vk=pre?(['open','jam'].includes(BT.pre.ctx)?'op':null):'vp';
+  const vpos=vk==='op'?BT.pre.openerPos:vk==='vp'?BT.flop.villainPos:null;
+  const vname=pre?(BT.pre.ctx==='jam'?'全下的對手':'開池的對手'):'主要對手';
+  if(vk&&BT.sel!=='hero'&&BT.sel!=='opp')BT.sel='hero';
+  if(!vk)BT.sel='hero';
+  const seats=ord.map((p,i)=>{
+    const k=(i-h+n)%n,me=i===h,opp=p===vpos&&!me;
+    const st='left:'+L[k].x.toFixed(1)+'%;top:'+L[k].y.toFixed(1)+'%';
+    const tag=me?'★ 你':opp?'⚔ '+vname:POS_ZH[p];
+    return '<div class="seat pd btseat '+(me?'act':opp?'opp':'fold')+'" style="'+st+'" role="button" tabindex="0" data-seat="'+p+'" aria-label="'+p+'（'+POS_ZH[p]+'）'+(me?'，目前是你的位置':opp?'，目前是對手位置':'')+'"><div class="box"><div class="nm"><span class="pos">'+p+'</span></div><div class="stk" style="font-size:11px;color:'+(me?'#ffd54a':opp?'#ff9a96':'#8b9bab')+'">'+tag+'</div></div></div>';
+  }).join('');
+  const D=L[(btn-h+n)%n],dst='left:'+(50+(D.x-50)*0.74+3).toFixed(1)+'%;top:'+(47+(D.y-47)*0.74).toFixed(1)+'%';
+  const mode=vk?'<div class="btmode"><span>點座位設定：</span><button type="button" class="b '+(BT.sel==='hero'?'':'s')+'" data-sel="hero">我的位置</button><button type="button" class="b '+(BT.sel==='opp'?'':'s')+'" data-sel="opp">'+vname+'</button></div>':'<div class="mut" style="text-align:center">點任一座位，設定你的位置（這個局面沒有特定對手）。</div>';
+  return '<div class="btdiag">'+mode+'<div class="tbl'+(n===9?' t9':'')+' pdiag" role="group" aria-label="牌桌位置圖"><div class="felt"></div>'+seats+'<div class="dbtn" style="'+dst+'">D</div><div class="pdc">順時針行動 ↻</div></div></div>';
+}
+function btRender(){
+  const el=document.getElementById('t-bt');if(!el)return;
+  const ps=POS_ORDER[BT.n],bl=BT.board.length,pre=bl===0,posOpts=(sel,ex)=>ps.filter(p=>p!==ex).map(p=>`<option value="${p}"${p===sel?' selected':''}>${p}（${POS_ZH[p]}）</option>`).join('');
+  const chips=(arr,kind)=>arr.length?arr.map((c,i)=>btCardChip(c,kind,i)).join(''):'<span class="mut">（尚未選）</span>';
+  const facingBet=!pre&&btNum(BT.flop.bet,0)>0;
+  const actBtn=(k,t)=>`<button type="button" class="b ${BT.act.cat===k?'':'s'}" data-act="${k}" aria-pressed="${BT.act.cat===k}">${t}</button>`;
+  el.innerHTML=`<div class="panel"><h2>回測計算機</h2>
+  <div class="mut">把你遇到的真實牌局填進來，檢查那一手有沒有打錯。判斷方式和「對戰」的策略提示相同（近似策略，非求解器輸出）。一次檢查一個決策點；整手牌可以一條街一條街分開檢查。</div>
+  <h3>① 基本資料</h3>
+  <div class="btrow"><div><label>桌型</label><button type="button" class="b ${BT.n===6?'':'s'}" data-n="6">6 人桌</button><button type="button" class="b ${BT.n===9?'':'s'}" data-n="9">9 人桌</button></div>
+  <div><label for="bt-pos">你的位置</label><select id="bt-pos">${posOpts(BT.pos)}</select></div>
+  <div><label for="bt-eff">有效籌碼（bb）</label><input type="number" id="bt-eff" min="1" max="2000" step="any" inputmode="decimal" value="${btEsc(BT.eff)}"></div></div>
+  ${btTable()}
+  <h3>② 牌</h3>
+  <div class="btcards"><div><b>你的底牌</b>（2 張）<div class="cards" id="bt-hole">${chips(BT.hole,'hole')}</div></div>
+  <div><b>公共牌</b>（0／3／4／5 張）<div class="cards" id="bt-board">${chips(BT.board,'board')}</div></div></div>
+  <div class="btrow"><div><label for="bt-th">或用打字輸入（例：AhKd）</label><input type="text" id="bt-th" placeholder="AhKd" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+  <div><label for="bt-tb">公共牌（例：Qh7h2c 或 Qh7h2c9s）</label><input type="text" id="bt-tb" placeholder="Qh7h2c" autocomplete="off" autocapitalize="off" spellcheck="false"></div></div>
+  <div class="mut" style="margin-top:6px">點下面的牌來選：<button type="button" class="b ${BT.target==='hole'?'':'s'}" data-t="hole">選底牌</button><button type="button" class="b ${BT.target==='board'?'':'s'}" data-t="board">選公共牌</button></div>
+  ${btPicker()}
+  <h3>③ 局面</h3>
+  ${pre?`<div class="btrow"><div><label for="bt-ctx">翻前，你面對什麼？</label><select id="bt-ctx">${BT_PRE.map(([k,t])=>`<option value="${k}"${BT.pre.ctx===k?' selected':''}>${t}</option>`).join('')}</select></div>
+    ${['open','jam'].includes(BT.pre.ctx)?`<div><label for="bt-op">${BT.pre.ctx==='jam'?'全下的位置':'開池的位置'}</label><select id="bt-op">${posOpts(BT.pre.openerPos,BT.pos)}</select></div>`:''}
+    ${['open','3bet','4bet'].includes(BT.pre.ctx)?`<div><label for="bt-size">對手加注到（bb）</label><input type="number" id="bt-size" min="1" step="any" inputmode="decimal" value="${btEsc(BT.pre.size)}"></div>`:''}
+    ${BT.pre.ctx==='jam'?`<div><label for="bt-pot">底池（含對手全下，bb）</label><input type="number" id="bt-pot" min="0.5" step="any" inputmode="decimal" value="${btEsc(BT.pre.pot)}"></div><div><label for="bt-call">你要跟多少（bb）</label><input type="number" id="bt-call" min="0.5" step="any" inputmode="decimal" value="${btEsc(BT.pre.call)}"></div><div><label for="bt-veff">對手有效籌碼（bb，選填）</label><input type="number" id="bt-veff" min="1" step="any" inputmode="decimal" value="${btEsc(BT.pre.vEff)}"></div>`:''}</div>
+    ${BT.eff>0&&BT.eff<=18?'<div class="mut">有效籌碼 ≤ 18bb：會用「推或棄牌」的短碼策略判斷。</div>':''}`
+  :`<div class="btrow"><div><label for="bt-line">翻前怎麼進到翻後？</label><select id="bt-line">${BT_LINES.map(([k,t])=>`<option value="${k}"${BT.flop.line===k?' selected':''}>${t}</option>`).join('')}</select></div>
+    <div><label for="bt-vp">主要對手的位置</label><select id="bt-vp">${posOpts(BT.flop.villainPos,BT.pos)}</select></div>
+    <div><label for="bt-nopp">對手人數</label><select id="bt-nopp">${[1,2,3].map(n=>`<option${+BT.flop.nOpp===n?' selected':''}>${n}</option>`).join('')}</select></div></div>
+  <div class="btrow"><div><label for="bt-fpot">底池（bb，對手下注「之前」）</label><input type="number" id="bt-fpot" min="0.5" step="any" inputmode="decimal" value="${btEsc(BT.flop.pot)}"></div>
+    <div><label for="bt-fbet">對手下注（bb；沒人下注填 0）</label><input type="number" id="bt-fbet" min="0" step="any" inputmode="decimal" value="${btEsc(BT.flop.bet)}"></div>
+    <div><label for="bt-pb">前面街道，對手下注過幾次</label><select id="bt-pb">${[0,1,2].map(n=>`<option${+BT.flop.priorBets===n?' selected':''}>${n}</option>`).join('')}</select></div>
+    <div><label for="bt-pc">前面街道，對手只跟注過幾次</label><select id="bt-pc">${[0,1,2].map(n=>`<option${+BT.flop.priorCalls===n?' selected':''}>${n}</option>`).join('')}</select></div></div>`}
+  <h3>④ 你實際打了什麼？</h3>
+  <div>${actBtn('f','棄牌')}${actBtn('c',pre||facingBet?'跟注／過牌':'過牌')}${actBtn('r',pre?'加注':(facingBet?'加注':'下注'))}</div>
+  <div style="margin-top:12px"><button type="button" class="b big" id="bt-go">檢查我打得對不對</button><button type="button" class="b s" id="bt-clear">清除牌與結果</button></div>
+  <div id="bt-msg" aria-live="polite">${BT.msg?`<div class="res bad">${BT.msg}</div>`:''}</div></div>
+  <div id="bt-res">${BT.res?btResultHTML(BT.res):''}</div>
+  ${btLogHTML()}`;
+  btBind();
+}
+function btResultHTML(R){
+  if(!R||!R.ok)return '';
+  const cls=R.level==='ok'?'ok':R.level==='mixed'?'warn':'bad',st=R.stats;
+  const chip=a=>a.map(c=>`<span class="card ${(SUITS[(c/13)|0]==='h'||SUITS[(c/13)|0]==='d')?'r':''}">${RANKS[c%13]}${SYM[SUITS[(c/13)|0]]}</span>`).join('');
+  const bar=(n,v,c)=>`<div class="btbar"><span>${n}</span><i style="width:${Math.round(v*100)}%;background:${c}"></i><b>${btPct(v)}</b></div>`;
+  let grid='';
+  if(R.kind==='pre'&&R.pfa&&R.pfa.mR&&!R.facing)grid=`<details class="adv" open><summary>${R.pos} 的開池範圍（白框＝你的手牌）</summary>${gridHTML(R.pfa.mR,R.label)}</details>`;
+  else if(R.kind==='pre'&&R.shortMap)grid=`<details class="adv"><summary>短碼推牌範圍（白框＝你的手牌）</summary>${gridHTML(R.shortMap,R.label)}</details>`;
+  else if(R.kind==='pre'&&R.pfa&&R.pfa.sc&&R.pfa.sc.Rm&&R.pfa.sc.Cm)grid=`<details class="adv" open><summary>這個情境的建議範圍</summary>${grid3(R.pfa.sc,R.label)}</details>`;
+  return `<div class="panel"><div class="res ${cls}" role="status"><b>${R.verdictText}</b>${R.evNote?`<div class="mut">${R.evNote}</div>`:''}</div>
+  <div class="cards" style="margin-top:8px">${chip(R.hole)}${R.board.length?'<span class="sep"></span>'+chip(R.board):''}<span class="tag">${R.pos}</span><span class="tag">${R.streetName}</span></div>
+  <h3>建議頻率</h3>${bar('加注／下注',R.acts.r,'#d9534f')}${bar('跟注／過牌',R.acts.c,'#2ea66a')}${bar('棄牌',R.acts.f,'#6b7a8a')}
+  <h3>分析</h3><ul class="btl">${R.lines.map(x=>`<li>${x}</li>`).join('')}</ul>
+  ${R.warnings&&R.warnings.length?R.warnings.map(w=>`<div class="mut">⚠ ${btEsc(w)}</div>`).join(''):''}
+  ${grid}
+  <div class="mut" style="margin-top:8px">這是近似策略，不是求解器輸出。對手風格、你對他的讀牌、實際籌碼深度與位置，都可能讓最佳打法不同；請把它當成「對照參考」。</div>
+  <div style="margin-top:8px"><button type="button" class="b" id="bt-add">加入回測紀錄</button></div></div>`;
+}
+function btLogHTML(){
+  if(!BT.log.length)return `<div class="panel"><h2>回測紀錄</h2><div class="mut">還沒有紀錄。檢查完一手牌後按「加入回測紀錄」，就能累積起來並匯出 Excel。</div></div>`;
+  const ok=BT.log.filter(r=>r.level==='ok').length,mx=BT.log.filter(r=>r.level==='mixed').length,bad=BT.log.filter(r=>r.level==='bad').length;
+  const rows=BT.log.slice().reverse().slice(0,30).map((r,i)=>`<tr><td>${btEsc(r.when)}</td><td>${btEsc(r.pos)}</td><td>${btEsc(r.hole)}${r.board?'｜'+btEsc(r.board):''}</td><td>${btEsc(r.street)}</td><td>${btEsc(r.act)}</td><td>${r.level==='ok'?'✔':r.level==='mixed'?'◐':'✘'} ${btEsc(r.best)}</td></tr>`).join('');
+  return `<div class="panel"><div class="topbar"><h2 style="margin:0">回測紀錄</h2><div><button type="button" class="b s" id="bt-xl">匯出 Excel</button><button type="button" class="b s" id="bt-clrlog">清除紀錄</button></div></div>
+  <div class="mut">共 ${BT.log.length} 筆：✔ 符合 ${ok}　◐ 可接受 ${mx}　✘ 偏離 ${bad}（符合＋可接受 ${btPct((ok+mx)/BT.log.length)}）</div>
+  <div style="overflow:auto"><table class="t"><tr><th>時間</th><th>位置</th><th>牌</th><th>街道</th><th>你的行動</th><th>判定／建議</th></tr>${rows}</table></div></div>`;
+}
+function btBind(){
+  const el=document.getElementById('t-bt'),$q=s=>el.querySelector(s);
+  const redraw=()=>{btSave();btRender()};
+  el.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>{BT.n=+b.dataset.n;const ps=POS_ORDER[BT.n];if(!ps.includes(BT.pos))BT.pos='BTN';if(!ps.includes(BT.pre.openerPos)||BT.pre.openerPos===BT.pos)BT.pre.openerPos=ps.find(p=>p!==BT.pos);if(!ps.includes(BT.flop.villainPos)||BT.flop.villainPos===BT.pos)BT.flop.villainPos=ps.find(p=>p!==BT.pos);BT.res=null;redraw()});
+  el.querySelectorAll('[data-sel]').forEach(b=>b.onclick=()=>{BT.sel=b.dataset.sel;redraw()});
+  const seatPick=p=>{
+    const ps=POS_ORDER[BT.n],pre=BT.board.length===0,vk=pre?(['open','jam'].includes(BT.pre.ctx)?'op':null):'vp';
+    if(vk&&BT.sel==='opp'){if(p===BT.pos)return;if(vk==='op')BT.pre.openerPos=p;else BT.flop.villainPos=p}
+    else{BT.pos=p;if(BT.pre.openerPos===p)BT.pre.openerPos=ps.find(x=>x!==p);if(BT.flop.villainPos===p)BT.flop.villainPos=ps.find(x=>x!==p)}
+    BT.res=null;redraw();
+  };
+  el.querySelectorAll('[data-seat]').forEach(b=>{b.onclick=()=>seatPick(b.dataset.seat);b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();seatPick(b.dataset.seat)}}});
+  el.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{BT.target=b.dataset.t;redraw()});
+  el.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{BT.act.cat=b.dataset.act;redraw()});
+  el.querySelectorAll('.btc').forEach(b=>b.onclick=()=>{
+    const c=+b.dataset.c;
+    if(BT.target==='hole'&&BT.hole.length<2){BT.hole.push(c);if(BT.hole.length===2)BT.target='board'}
+    else if(BT.board.length<5){BT.board.push(c);BT.target='board'}
+    else if(BT.hole.length<2)BT.hole.push(c);
+    BT.res=null;redraw();
+  });
+  el.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{const [k,i]=b.dataset.del.split(':');(k==='hole'?BT.hole:BT.board).splice(+i,1);if(k==='hole')BT.target='hole';BT.res=null;redraw()});
+  const bindSel=(id,fn)=>{const e=$q('#'+id);if(e)e.onchange=()=>{fn(e.value);BT.res=null;redraw()}};
+  const bindNum=(id,fn)=>{const e=$q('#'+id);if(e)e.oninput=()=>{fn(e.value);BT.res=null;btSave()}};
+  bindSel('bt-pos',v=>{BT.pos=v;const ps=POS_ORDER[BT.n];if(BT.pre.openerPos===v)BT.pre.openerPos=ps.find(p=>p!==v);if(BT.flop.villainPos===v)BT.flop.villainPos=ps.find(p=>p!==v)});
+  bindNum('bt-eff',v=>BT.eff=v);
+  bindSel('bt-ctx',v=>BT.pre.ctx=v);bindSel('bt-op',v=>BT.pre.openerPos=v);bindNum('bt-size',v=>BT.pre.size=v);bindNum('bt-pot',v=>BT.pre.pot=v);bindNum('bt-call',v=>BT.pre.call=v);bindNum('bt-veff',v=>BT.pre.vEff=v);
+  bindSel('bt-line',v=>BT.flop.line=v);bindSel('bt-vp',v=>BT.flop.villainPos=v);bindSel('bt-nopp',v=>BT.flop.nOpp=v);bindSel('bt-pb',v=>BT.flop.priorBets=v);bindSel('bt-pc',v=>BT.flop.priorCalls=v);
+  bindNum('bt-fpot',v=>BT.flop.pot=v);
+  const fb=$q('#bt-fbet');if(fb)fb.oninput=()=>{BT.flop.bet=fb.value;BT.res=null;btSave()};
+  if(fb)fb.onchange=()=>{redraw()};          // 下注金額會改變按鈕文字（過牌／跟注），離開欄位時重畫
+  const th=$q('#bt-th');if(th)th.onchange=()=>{const t=th.value.trim();if(!t)return;const c=parseCards(t);if(!c||c.length!==2){BT.msg='底牌請輸入兩張，例如 AhKd';redraw();return}BT.msg='';BT.hole=c;BT.res=null;redraw()};
+  const tb=$q('#bt-tb');if(tb)tb.onchange=()=>{const t=tb.value.trim();if(!t){BT.board=[];BT.res=null;redraw();return}const c=parseCards(t);if(!c||![3,4,5].includes(c.length)){BT.msg='公共牌請輸入 3、4 或 5 張，例如 Qh7h2c';redraw();return}BT.msg='';BT.board=c;BT.res=null;redraw()};
+  $q('#bt-clear').onclick=()=>{BT.hole=[];BT.board=[];BT.res=null;BT.msg='';BT.target='hole';redraw()};
+  $q('#bt-go').onclick=()=>{
+    const r=btAnalyze(btInput());
+    if(!r.ok){BT.res=null;BT.msg='請先修正：<ul style="margin:4px 0 0;padding-left:20px">'+r.errors.map(e=>'<li>'+btEsc(e)+'</li>').join('')+'</ul>';btRender();return}
+    BT.msg='';BT.res=r;btSave();btRender();
+    if(typeof bump==='function')bump('eq');
+    const x=document.getElementById('bt-res');if(x&&x.scrollIntoView)x.scrollIntoView({behavior:'smooth',block:'start'});
+  };
+  const add=$q('#bt-add');if(add)add.onclick=()=>{
+    const R=BT.res;if(!R)return;
+    BT.log.push({t:Date.now(),when:btWhen(Date.now()),n:BT.n,pos:R.pos,eff:btNum(BT.eff,0),hole:cardsTxt(R.hole),board:R.board.length?cardsTxt(R.board):'',street:R.streetName,
+      ctx:R.kind==='pre'?(BT_PRE.find(x=>x[0]===BT.pre.ctx)||[])[1]:(BT_LINES.find(x=>x[0]===BT.flop.line)||[])[1],act:R.catName,best:R.bestName,level:R.level,
+      verdict:R.level==='ok'?'符合':R.level==='mixed'?'可接受':'偏離',r:R.acts.r,c:R.acts.c,f:R.acts.f,eq:R.stats.eq===undefined?null:R.stats.eq,need:R.stats.need===undefined||R.stats.need===null?null:R.stats.need,
+      pot:R.kind==='post'?R.stats.potBefore:(BT.pre.ctx==='jam'?btNum(BT.pre.pot,null):null),bet:R.kind==='post'?R.stats.bet:null,note:R.evNote||''});
+    btSave();btRender();
+  };
+  const xl=$q('#bt-xl');if(xl)xl.onclick=btExport;
+  const cl=$q('#bt-clrlog');if(cl)cl.onclick=()=>{if(confirm('確定清除全部回測紀錄？')){BT.log=[];btSave();btRender()}};
+}
+const btWhen=t=>{const d=new Date(t),p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())};
+function btSheets(log=BT.log){
+  const rows=[['時間','桌型','位置','有效籌碼（bb）','底牌','公共牌','街道','局面','底池（bb）','對手下注（bb）','你的行動','建議的打法','判定','加注／下注建議','跟注／過牌建議','棄牌建議','估計勝率','所需勝率','備註']];
+  log.forEach(r=>rows.push([r.when,r.n+' 人桌',r.pos,{v:r.eff,s:'n1'},r.hole,r.board||'',r.street,r.ctx||'',r.pot==null?'':{v:r.pot,s:'n1'},r.bet==null?'':{v:r.bet,s:'n1'},r.act,r.best,r.verdict,{v:r.r,s:'pct'},{v:r.c,s:'pct'},{v:r.f,s:'pct'},r.eq==null?'':{v:r.eq,s:'pct'},r.need==null?'':{v:r.need,s:'pct'},r.note||'']));
+  const ok=log.filter(r=>r.level==='ok').length,mx=log.filter(r=>r.level==='mixed').length,bad=log.filter(r=>r.level==='bad').length;
+  const st=[['項目','數值'],['回測筆數',log.length],['符合建議',ok],['可接受（混合策略）',mx],['偏離建議',bad],['符合＋可接受比例',log.length?{v:(ok+mx)/log.length,s:'pct'}:''],['',''],['說明','「建議」為練習器的近似策略，不是求解器輸出；僅供學習對照。']];
+  return [{name:'回測紀錄',rows,widths:[17,8,8,12,10,16,8,22,10,12,12,12,8,12,12,10,10,10,24],filter:true},{name:'統計',rows:st,widths:[26,40]}];
+}
+function btExport(){
+  if(!BT.log.length){alert('還沒有回測紀錄可以匯出。');return}
+  try{const d=new Date(),ymd=d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0');
+    downloadBlob(new Blob([XL.build(btSheets())],{type:XLSX_MIME}),'poker-backtest-'+ymd+'.xlsx')}catch(e){alert('匯出失敗：'+(e&&e.message||e))}
+}
+function renderBt(){btRender()}
 /* ============ PWA：註冊、安裝提示（Android / iOS / 電腦） ============ */
 const UA=navigator.userAgent;
 const ENV={
@@ -3736,7 +4346,7 @@ const isStandalone=()=>{try{return matchMedia('(display-mode: standalone)').matc
 let deferredPrompt=null,swState='檢查中';
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;renderInstallBanner();if($('t-install').classList.contains('on'))renderInstall()});
 window.addEventListener('appinstalled',()=>{deferredPrompt=null;renderInstallBanner();renderInstall()});
-if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){
+if(!STORE_MODE&&'serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){
   navigator.serviceWorker.register('sw.js').then(()=>{swState='已啟用（可離線使用）'}).catch(()=>{swState='註冊失敗'});
 }else swState=/^https?:$/.test(location.protocol)?'此瀏覽器不支援':'需透過 https 網址開啟才能啟用';
 const hadController=!!(navigator.serviceWorker&&navigator.serviceWorker.controller);
@@ -3755,6 +4365,7 @@ function doInstall(){
 }
 function renderInstallBanner(forceHide){
   const el=$('installBanner');if(!el)return;
+  if(STORE_MODE){el.innerHTML='';return}
   let dismissed=false;try{const t=+localStorage.getItem('pwaDismiss');dismissed=t&&Date.now()-t<7*864e5}catch(e){}
   if(forceHide||dismissed||isStandalone()){el.innerHTML='';return}
   let msg,btn;
@@ -3804,6 +4415,7 @@ function renderInstall(){
 /* ============ 啟動 ============ */
 if(typeof document!=='undefined'&&document.getElementById('nav')){
   preNew();eqNew();potNew();renderCalc();renderPapers();faceNew();show('t-course');renderInstallBanner();renderInstall();
+  if(STORE_MODE&&typeof billInit==='function')billInit();
 }
 </script>
 </body>
